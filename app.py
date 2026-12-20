@@ -6,6 +6,17 @@ from bilingual_subtitle_resizer import bilingual_subtitle_resizer
 from bilingual_srt_translator import bilingual_srt_translator
 from subtitle_corrector import subtitle_corrector
 from whisper_api_tool import whisper_api_tool
+from exactsub_generator import exactsub_generator
+
+NEW_SITE_URL = "https://subtitle.leonc.jp"
+
+
+def render_closing_notice():
+    """這個 Streamlit 版本只是後備，提示使用者改用新網站"""
+    st.warning(
+        f"⚠️ **這個 Streamlit 版本即將關閉。** 請改用新版網站：[{NEW_SITE_URL}]({NEW_SITE_URL})  \n"
+        "新版功能陸續搬過去，API key 只會留在你自己的瀏覽器。這裡暫時保留作為備用。",
+    )
 
 # --- Initialization ---
 def init_session_state():
@@ -27,7 +38,8 @@ def render_sidebar():
         # Navigation with radio buttons
         pages = {
             "🏠 Home": "Home",
-            "🚀 AI 字幕生成": "AI 生成字幕",
+            "🎯 ExactSub 精準字幕": "ExactSub",
+            "🚀 AI 字幕生成 (Whisper)": "AI 生成字幕",
             "🌐 雙語翻譯": "雙語字幕翻譯",
             "⏱️ 時間軸同步": "字幕時間同步",
             "📝 錯字修正": "字幕錯字修正",
@@ -80,10 +92,14 @@ def render_sidebar():
 
 # --- Home Dashboard ---
 def render_home():
-    ui_utils.render_header("👋 Welcome to SubtitleX", "Your all-in-one AI toolkit for subtitle creation and localization.")
+    ui_utils.render_header("👋 SubtitleX", "Your all-in-one AI toolkit for subtitle creation and localization.")
     
     col1, col2, col3 = st.columns(3)
     
+    if ui_utils.render_card("ExactSub 精準字幕", "ElevenLabs Scribe 精準時間戳 + OpenAI 語意斷句，最推薦。", "🎯", "Launch", "btn_exactsub"):
+        st.session_state.current_page = "ExactSub"
+        st.rerun()
+
     with col1:
         if ui_utils.render_card("AI Generator", "Generate subtitles from video/audio using Whisper.", "🚀", "Launch", "btn_ai_gen"):
             st.session_state.current_page = "AI 生成字幕"
@@ -110,16 +126,19 @@ def render_home():
 # --- Main App Logic ---
 def main():
     # Setup page config once
-    ui_utils.setup_page("SubtitleX Toolkit")
+    ui_utils.setup_page("SubtitleX")
     
     init_session_state()
     render_sidebar()
+    render_closing_notice()
     
     # Routing
     page = st.session_state.current_page
     
     if page == "Home":
         render_home()
+    elif page == "ExactSub":
+        exactsub_generator()
     elif page == "AI 生成字幕":
         # Pass control to the module, but we might need to update the module 
         # to respect the global session state for keys.
