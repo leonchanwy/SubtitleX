@@ -9,6 +9,23 @@ from pydub import AudioSegment
 from openai import OpenAI
 import ui_utils
 
+def safe_stem(name, default="subtitle"):
+    """只取上傳檔名的主檔名，丟掉任何目錄部分（包括 ../ 與 Windows 反斜線）。"""
+    base = os.path.basename(str(name or "").replace("\\", "/"))
+    stem = os.path.splitext(base)[0].strip().lstrip(".")
+    return stem or default
+
+
+def download_gdrive_to_memory(gdrive_url, downloader=None):
+    """把 Google Drive 檔案下載到本次請求專用的暫存資料夾，讀進記憶體後就刪除。"""
+    downloader = downloader or gdown.download
+    with tempfile.TemporaryDirectory() as work_dir:
+        target_file = os.path.join(work_dir, "gdrive_file")
+        downloader(gdrive_url, target_file, quiet=False, fuzzy=True)
+        with open(target_file, "rb") as f:
+            return BytesIO(f.read())
+
+
 def compress_audio(input_path):
     """Compress audio to MP3 32k mono to fit within API limits."""
     output_path = f"{os.path.splitext(input_path)[0]}_compressed.mp3"
@@ -91,69 +108,63 @@ def ai_subtitle_generator():
     original_filename = "subtitle"
 
     if gdrive_url:
-        target_file = "gdrive_file"
         try:
-            gdown.download(gdrive_url, target_file, quiet=False, fuzzy=True)
-            with open(target_file, "rb") as f:
-                uploaded_file = BytesIO(f.read())
+            uploaded_file = download_gdrive_to_memory(gdrive_url)
             original_filename = "gdrive_download"
         except Exception as e:
             st.error(f"Failed to download from Drive: {e}")
 
     if uploaded_file:
         if not gdrive_url:
-            original_filename = os.path.splitext(uploaded_file.name)[0]
+            original_filename = safe_stem(uploaded_file.name)
         
         if st.button("Generate Subtitles", type="primary"):
             total_start_time = time.time()
             progress_bar = st.progress(0)
             status_text = st.empty()
 
-            try:
-                # Save temp file
-                with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(uploaded_file.name if hasattr(uploaded_file, 'name') else 'file')[1]) as temp_file:
-                    temp_file.write(uploaded_file.getvalue())
-                    temp_file_name = temp_file.name
+            # 每次產生字幕都用自己的暫存資料夾，避免不同使用者同名檔互相覆蓋，
+            # 也避免上傳檔名裡的路徑（例如 ../）把檔案寫到別的地方。
+            with tempfile.TemporaryDirectory() as work_dir:
+                try:
+                    upload_name = str(getattr(uploaded_file, "name", "") or "file").replace("\\", "/")
+                    suffix = os.path.splitext(os.path.basename(upload_name))[1]
+                    temp_file_name = os.path.join(work_dir, f"input{suffix}")
+                    with open(temp_file_name, "wb") as temp_file:
+                        temp_file.write(uploaded_file.getvalue())
 
-                # Step 1: Compress
-                status_text.text("Step 1/2: Compressing audio...")
-                progress_bar.progress(20)
-                compressed_file = compress_audio(temp_file_name)
-                
-                # Step 2: Transcribe
-                status_text.text("Step 2/2: Transcribing with OpenAI...")
-                progress_bar.progress(50)
-                
-                srt_file = f"{original_filename}.srt"
-                
-                if translate_to_english:
-                    translate_audio(compressed_file, srt_file, user_prompt, api_key, temperature)
-                else:
-                    transcribe_audio(compressed_file, srt_file, language_options[selected_language], user_prompt, api_key, temperature)
-                
-                progress_bar.progress(100)
-                status_text.success(f"✅ Completed in {time.time() - total_start_time:.2f}s")
-                
-                # Read and Download
-                with open(srt_file, 'r', encoding='utf-8') as f:
-                    srt_data = f.read()
-                
-                st.download_button(
-                    label="📥 Download SRT",
-                    data=srt_data,
-                    file_name=srt_file,
-                    mime="text/plain"
-                )
-                
-                # Cleanup
-                os.remove(temp_file_name)
-                if os.path.exists(compressed_file):
-                    os.remove(compressed_file)
-                if os.path.exists(srt_file):
-                    os.remove(srt_file)
+                    # Step 1: Compress
+                    status_text.text("Step 1/2: Compressing audio...")
+                    progress_bar.progress(20)
+                    compressed_file = compress_audio(temp_file_name)
 
-            except Exception as e:
-                st.error(f"An error occurred: {str(e)}")
+                    # Step 2: Transcribe
+                    status_text.text("Step 2/2: Transcribing with OpenAI...")
+                    progress_bar.progress(50)
+
+                    srt_file = os.path.join(work_dir, "output.srt")
+
+                    if translate_to_english:
+                        translate_audio(compressed_file, srt_file, user_prompt, api_key, temperature)
+                    else:
+                        transcribe_audio(compressed_file, srt_file, language_options[selected_language], user_prompt, api_key, temperature)
+
+                    progress_bar.progress(100)
+                    status_text.success(f"✅ Completed in {time.time() - total_start_time:.2f}s")
+
+                    # Read and Download
+                    with open(srt_file, 'r', encoding='utf-8') as f:
+                        srt_data = f.read()
+
+                    st.download_button(
+                        label="📥 Download SRT",
+                        data=srt_data,
+                        file_name=f"{original_filename}.srt",
+                        mime="text/plain"
+                    )
+
+                except Exception as e:
+                    st.error(f"An error occurred: {str(e)}")
 
 if __name__ == "__main__":
     ai_subtitle_generator()
